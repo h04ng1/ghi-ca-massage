@@ -473,7 +473,7 @@ async function showPick(msg) {
   try {
     const r = await api('staff');
     box.textContent = '';
-    if (!r.staff || !r.staff.length) { box.textContent = 'Chưa có tên nhân viên. Quản lý cần thêm tên vào trang Nhân Viên.'; return; }
+    if (!r.staff || !r.staff.length) { box.textContent = 'Chưa có tên nhân viên. Quản lý cần thêm tên vào trang NhanVien.'; return; }
     r.staff.forEach(n => {
       const b = document.createElement('button'); b.type = 'button'; b.textContent = n;
       b.onclick = () => setMe(n); box.appendChild(b);

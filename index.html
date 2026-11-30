@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>Ghi ca massage</title>
+<style>
+  :root { --bg:#000; --fg:#fff; --accent:#ffd400; --accent-fg:#000; --ok:#5ee08a; --err:#ff8a8a; --muted:#c8c8c8; --panel:#1c1c1c; --line:#5a5a5a; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; min-height:100%; background:var(--bg); color:var(--fg);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  body { display:flex; flex-direction:column; min-height:100vh; padding:12px 16px; gap:12px; }
+  button, input { font:inherit; }
+  button { border:none; border-radius:16px; cursor:pointer; }
+  button:focus-visible, input:focus-visible { outline:4px solid #4da3ff; outline-offset:3px; }
+  [hidden] { display:none !important; }
+  #banner { background:#3a2f00; color:var(--accent); padding:8px 12px; border-radius:10px; font-size:16px; }
+  #who { font-size:18px; color:var(--muted); }
+  #loading { font-size:22px; padding:8px 2px; }
+  #talk { flex:1 1 auto; min-height:50vh; width:100%; background:var(--accent); color:var(--accent-fg);
+    font-size:clamp(30px,9vw,52px); font-weight:800; line-height:1.15; padding:24px; }
+  #talk.listening { background:var(--err); }
+  #talk small { display:block; font-size:clamp(16px,4.5vw,22px); font-weight:600; margin-top:12px; }
+  #status { font-size:22px; line-height:1.35; min-height:2.8em; padding:4px 2px; }
+  #status.ok { color:var(--ok); } #status.err { color:var(--err); }
+  .row { display:flex; gap:12px; flex-wrap:wrap; }
+  .row button, .big { flex:1 1 140px; min-height:72px; font-size:20px; font-weight:700;
+    background:var(--panel); color:var(--fg); border:2px solid var(--line); padding:10px; }
+  #typeForm { display:flex; gap:12px; flex-wrap:wrap; }
+  #typed { flex:1 1 220px; min-height:72px; font-size:24px; padding:12px; border-radius:14px; border:3px solid var(--accent);
+    background:#111; color:var(--fg); }
+  #typeForm button { flex:0 0 auto; min-width:110px; min-height:72px; font-size:22px; font-weight:800;
+    background:var(--accent); color:var(--accent-fg); }
+  #pick h1 { font-size:28px; margin:8px 0 16px; }
+  #pickMsg { font-size:22px; color:var(--err); margin:0 0 12px; }
+  #names { display:flex; flex-direction:column; gap:12px; }
+  #names button { min-height:80px; font-size:26px; font-weight:700; background:var(--accent); color:var(--accent-fg); }
+  .small { min-height:56px !important; font-size:17px !important; }
+</style>
+</head>
+<body data-nv="">
+  <div id="banner" hidden></div>
+  <div id="loading" role="status">Đang mở…</div>
+
+  <!-- Màn hình chọn tên (chỉ hiện lần đầu) -->
+  <section id="pick" hidden aria-labelledby="pickTitle">
+    <h1 id="pickTitle">Bạn là ai? Chọn tên của bạn</h1>
+    <p id="pickMsg" role="alert" hidden></p>
+    <div id="names"></div>
+  </section>
+
+  <!-- Màn hình chính -->
+  <main id="main" hidden>
+    <div id="who"></div>
+    <!-- aria-label cố định: chữ trên nút đổi khi đang nghe nhưng trình đọc màn hình không đọc lại,
+         tránh TalkBack/VoiceOver nói chen vào lúc máy đang nghe -->
+    <button id="talk" type="button" aria-label="Nhấn để nói ca" aria-describedby="talkHint">
+      <span id="talkLabel" aria-hidden="true">Nhấn để nói ca</span>
+      <small id="talkHint">Ví dụ: “một tiếng”, “tiếng rưỡi”, “90 phút”, “ca rưỡi”. Nói nhầm: “sửa thành tiếng rưỡi”</small>
+    </button>
+
+    <form id="typeForm" hidden>
+      <label for="typed" class="sr-only" style="position:absolute;left:-9999px">Nói hoặc gõ ca massage, rồi bấm Ghi</label>
+      <input id="typed" type="text" autocomplete="off" enterkeyhint="send"
+             placeholder="Đọc chính tả: tiếng rưỡi…">
+      <button type="submit">Ghi</button>
+    </form>
+
+    <div id="status" role="status" aria-live="assertive" aria-atomic="true"></div>
+
+    <div class="row">
+      <button id="undo" type="button">Hủy lần vừa ghi</button>
+      <button id="stats" type="button">Hôm nay, tháng này bao nhiêu ca?</button>
+    </div>
+    <div class="row">
+      <button id="toggleType" type="button" class="small">Dùng bàn phím</button>
+      <button id="toggleTts" type="button" class="small"></button>
+      <button id="changeName" type="button" class="small">Đổi người</button>
+    </div>
+  </main>
+
+<script>
+/* ============ CẤU HÌNH ============
+   API_URL: chỉ cần điền khi đặt trang này ở nơi khác (GitHub Pages, Netlify...).
+   Dán link Web app (kết thúc bằng /exec) vào giữa hai dấu nháy.
+   Khi chạy trực tiếp từ Google Apps Script thì để trống. */
+const API_URL = 'https://script.google.com/macros/s/AKfycbyMU7qK0wTJKDCWERCisziHGvcyBF4kdo9tsPTQ6RqxQH6e9YmJFubGKQXaviqA7Rbd6g/exec';
+const CA_PHUT = 60, MIN_PHUT = 10, MAX_PHUT = 480;
+const MOCK_STAFF = ['Phẳng', 'Sơn', 'Toàn', 'Nhàn', 'Khánh', 'Hường'];   // chỉ dùng ở chế độ chạy thử
+
+/* ============ PHÂN TÍCH CÂU NÓI ============ */
+// PARSER START
+const VN_UNITS = { mot:1, hai:2, ba:3, bon:4, tu:4, nam:5, lam:5, sau:6, bay:7, tam:8, chin:9 };
+
+function vnNorm(s) {
+  return String(s || '').toLowerCase().replace(/đ/g, 'd')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/(\d),(\d)/g, '$1.$2')
+    .replace(/[^a-z0-9.:\s]/g, ' ')
+    .replace(/(\d)([a-z])/g, '$1 $2').replace(/([a-z])(\d)/g, '$1 $2')
+    .replace(/\bbay (gio|h)\b/g, ' ')            // "bây giờ" = lúc này, không phải "bảy giờ"
+    .replace(/\s+/g, ' ').trim();
+}
+
+// "chín mươi" -> "90", "một trăm hai mươi" -> "120", "bốn lăm" -> "45"
+function wordsToNumbers(s) {
+  const t = s.split(' '), out = [];
+  let i = 0;
+  while (i < t.length) {
+    const w0 = t[i];
+    const canStart = (w0 in VN_UNITS && w0 !== 'lam' && w0 !== 'tu') || w0 === 'muoi' || w0 === 'tram';
+    if (!canStart) { out.push(w0); i++; continue; }
+    let total = 0, cur = 0, prev = '', j = i, any = false;
+    while (j < t.length) {
+      const w = t[j];
+      if (w in VN_UNITS) {
+        if (prev === 'unit') { if (w === 'lam') { cur = cur * 10 + 5; prev = 'done'; j++; continue; } break; }
+        if (prev === 'done') break;
+        if ((w === 'lam' || w === 'tu') && prev !== 'tens') break;
+        cur += VN_UNITS[w]; prev = prev === 'tens' ? 'done' : 'unit'; any = true; j++; continue;
+      }
+      if (w === 'muoi') {
+        if (prev === 'tens' || prev === 'done') break;
+        cur = prev === 'unit' ? cur * 10 : cur + 10; prev = 'tens'; any = true; j++; continue;
+      }
+      if (w === 'tram') {
+        if (prev === 'tens' || prev === 'done') break;
+        total += (cur || 1) * 100; cur = 0; prev = 'hund'; any = true; j++; continue;
+      }
+      if ((w === 'linh' || w === 'le') && prev === 'hund') { j++; continue; }
+      break;
+    }
+    if (any) { out.push(String(total + cur)); i = j; } else { out.push(w0); i++; }
+  }
+  return out.join(' ');
+}
+
+// Trả về số phút, hoặc null nếu không tìm thấy thời lượng
+function parseDuration(text) {
+  let s = ' ' + wordsToNumbers(vnNorm(text)) + ' ';
+  s = s.replace(/\b(ruoi|duoi)\b/g, 'ruoi').replace(/\btien\b/g, 'tieng');
+  s = s.replace(/\bnua (tieng|gio|ca)\b/g, ' 30 phut ');
+  let total = 0, found = false;
+  const take = (re, fn) => {
+    s = s.replace(re, (...m) => { const v = fn(m); if (v == null) return m[0]; total += v; found = true; return ' '; });
+  };
+  const NUM = '(\\d+(?:\\.\\d+)?)', U = '(ca|tieng|gio|h|g)';
+  take(/\b(\d{1,2}):(\d{2})\b/g, m => +m[1] * 60 + +m[2]);                                  // 1:30
+  take(new RegExp('\\b' + NUM + ' ?' + U + ' (\\d{1,2})(?: (?:phut|p))?\\b(?! ?(?:ca|tieng|gio|h|g|ruoi|phut)\\b)(?!\\.\\d)', 'g'),
+       m => (+m[3] < 60 ? +m[1] * 60 + +m[3] : null));                                      // 1 tiếng 30
+  take(new RegExp('(?:\\b' + NUM + ' ?)?\\b' + U + ' ruoi\\b', 'g'), m => ((m[1] ? +m[1] : 1) + 0.5) * 60); // (1) tiếng rưỡi, ca rưỡi
+  take(new RegExp('\\b' + NUM + ' ?(ca|tieng|gio|h|g|phut|p)\\b', 'g'),
+       m => +m[1] * (/^(phut|p)$/.test(m[2]) ? 1 : 60));                                   // 90 phút, 2 ca
+  if (!found) {
+    const t = s.trim();
+    let m = t.match(/^(\d+(?:\.\d+)?)( ruoi)?$/);                                          // chỉ nói "90" hoặc "1 rưỡi"
+    if (m) { const n = +m[1] + (m[2] ? 0.5 : 0); return Math.round(n >= 10 ? n : n * 60); }
+    // "ca" / "tiếng" trơn (máy nghe sót chữ "một") = 1 ca. Chỉ chấp nhận khi cả câu chỉ có vậy,
+    // để "nói tiếng Việt", "mấy giờ"… không bị ghi nhầm.
+    const core = (' ' + t + ' ').replace(/\b(ghi|lam|them|cho|em|anh|chi|toi|minh|nhe|nha|a|ah|roi|nua|di|oi|vua|xong)\b/g, ' ').trim();
+    if (/^(ca|tieng)$/.test(core)) return 60;
+    return null;
+  }
+  return Math.round(total);
+}
+
+function parseCommand(text) {
+  const n = ' ' + wordsToNumbers(vnNorm(text)) + ' ';
+  // Sửa ca vừa ghi: "sửa thành tiếng rưỡi", "nhầm rồi, tiếng rưỡi", "không phải, 90 phút"
+  if (/^ (sua|nham|doi thanh|khong phai)\b/.test(n)) {
+    const f = parseDuration(text);
+    if (f != null) return { type: 'fix', minutes: f };
+  }
+  const undoWord = /\b(huy|nham)\b|\bxoa\b(?! bop)/;
+  if (/^ (huy|nham|xoa(?! bop))\b/.test(n) || (undoWord.test(n) && !/\d/.test(n))) return { type: 'undo' };
+  // Hỏi số ca: "bao nhiêu", "mấy ca rồi", "xem số ca"… (phải xét trước khi tìm thời lượng)
+  if (/\b(bao nhieu|tong|thong ke|kiem tra|may ca|may tieng|xem|so ca)\b/.test(n)) return { type: 'stats' };
+  const m = parseDuration(text);
+  if (m != null) return { type: 'add', minutes: m };
+  if (/\b(hom nay|thang nay)\b/.test(n)) return { type: 'stats' };
+  return { type: 'unknown' };
+}
+
+// So khớp tên: không phân biệt hoa thường, dấu, khoảng trắng ("huong", "Mai-Anh" đều được)
+function nameKey(s) {
+  return String(s || '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+function looseKey(s) {
+  return nameKey(s).replace(/đ/g, 'd').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+}
+function matchName(wanted, list) {
+  const k = nameKey(wanted), lk = looseKey(wanted);
+  if (!k) return null;
+  const exact = list.find(n => nameKey(n) === k);
+  if (exact) return exact;
+  const loose = list.filter(n => looseKey(n) === lk);
+  return loose.length === 1 ? loose[0] : null;
+}
+
+function caText(min) {
+  min = Math.round(min || 0);
+  const h = Math.floor(min / CA_PHUT), r = min % CA_PHUT;
+  if (min === 0) return '0 ca';
+  if (r === 0) return h + ' ca';
+  if (r === CA_PHUT / 2) return h === 0 ? 'nửa ca' : h + ' ca rưỡi';
+  return (h ? h + ' ca ' : '') + r + ' phút';
+}
+// PARSER END
+
+/* ============ GIAO DIỆN ============ */
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+let me = '', lastId = null, viVoice = null;
+let ttsOn = store.get('ttsOn', null);   // null = tự quyết theo việc máy có giọng tiếng Việt
+const inRange = m => m >= MIN_PHUT && m <= MAX_PHUT;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const withTimeout = (p, ms) => Promise.race([p, sleep(ms).then(() => { throw new Error('timeout'); })]);
+
+/* ---- kết nối máy chủ ---- */
+const HAS_GAS = !!(window.google && google.script && google.script.run);
+const MOCK = !HAS_GAS && !API_URL;
+
+function api(action, data) {
+  data = data || {};
+  if (HAS_GAS) return new Promise((res, rej) =>
+    google.script.run.withSuccessHandler(res).withFailureHandler(rej).api(action, data));
+  if (API_URL) return fetch(API_URL, {
+    method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(Object.assign({ action }, data))
+  }).then(r => r.json());
+  return Promise.resolve(mockApi(action, data));
+}
+
+// Chế độ chạy thử: lưu trên máy, không cần Google (xử lý giống Code.gs)
+function mockApi(action, d) {
+  const log = store.get('mockLog', []);
+  const now = new Date(), day = now.toDateString(), mon = now.getMonth(), yr = now.getFullYear();
+  if (action === 'staff') return { ok: true, staff: MOCK_STAFF.slice() };
+  const name = matchName(d.name, MOCK_STAFF);
+  if (!name) return { ok: false, error: 'Tên "' + (d.name || '') + '" không có trong danh sách nhân viên. Bấm Đổi người để chọn lại.' };
+  const stats = n => {
+    let today = 0, month = 0; const todayList = [];
+    log.forEach(x => { if (x.name !== n || x.st !== 'OK') return; const t = new Date(x.ts);
+      if (t.getMonth() === mon && t.getFullYear() === yr) { month += x.minutes; if (t.toDateString() === day) { today += x.minutes; todayList.push(x.minutes); } } });
+    return { name: n, today, month, todayList };
+  };
+  if (action === 'add') {
+    const min = Math.round(Number(d.minutes));
+    if (!inRange(min)) return { ok: false, error: 'Số phút không hợp lệ: ' + d.minutes };
+    if (!log.some(x => x.id === d.id)) log.push({ id: d.id, name, minutes: min, raw: d.raw, ts: Date.now() - (Number(d.age) || 0), st: 'OK' });
+    store.set('mockLog', log); return Object.assign({ ok: true, minutes: min }, stats(name));
+  }
+  if (action === 'undo') {
+    for (let i = log.length - 1; i >= 0; i--) {
+      const x = log[i];
+      if (x.name !== name || x.st !== 'OK') continue;
+      if (d.id && x.id !== d.id) continue;
+      if (!d.id && new Date(x.ts).toDateString() !== day) break;
+      x.st = 'HUY'; store.set('mockLog', log); return Object.assign({ ok: true, minutes: x.minutes }, stats(name));
+    }
+    return { ok: false, error: 'Không tìm thấy ca nào hôm nay để hủy' };
+  }
+  if (action === 'stats') return Object.assign({ ok: true }, stats(name));
+  return { ok: false, error: 'Lệnh không hợp lệ' };
+}
+
+/* ---- giọng đọc & rung & tiếng bíp ---- */
+function pickVoice() {
+  if (!('speechSynthesis' in window)) return;
+  viVoice = speechSynthesis.getVoices().find(v => /^vi/i.test(v.lang)) || null;
+  if (ttsOn === null && viVoice) { ttsOn = true; updateTtsBtn(); }
+}
+function updateTtsBtn() {
+  const on = !!ttsOn;
+  $('toggleTts').textContent = on ? 'Giọng đọc của trang: Bật' : 'Giọng đọc của trang: Tắt';
+  $('toggleTts').setAttribute('aria-pressed', on);
+  // Khi trang tự đọc thì không bắt TalkBack/VoiceOver đọc trùng
+  $('status').setAttribute('aria-live', on ? 'off' : 'assertive');
+}
+function say(text, kind) {
+  const st = $('status');
+  st.textContent = text; st.className = kind || '';
+  if (ttsOn && 'speechSynthesis' in window) {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'vi-VN'; if (viVoice) u.voice = viVoice; u.rate = 1;
+    speechSynthesis.speak(u);
+  }
+}
+function vibrate(p) { try { navigator.vibrate && navigator.vibrate(p); } catch (e) {} }
+let actx = null, audioUnlocked = false;
+function audio() {
+  actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+  if (actx.state === 'suspended') actx.resume();
+  return actx;
+}
+// iPhone chỉ cho phát tiếng bíp / giọng đọc sau lần chạm đầu tiên: "mở khóa" ngay lần chạm đó
+function unlockAudio() {
+  if (audioUnlocked) return; audioUnlocked = true;
+  try { audio(); } catch (e) {}
+  try { if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); } } catch (e) {}
+}
+function beep(freq, ms) {
+  try {
+    const a = audio(), o = a.createOscillator(), g = a.createGain();
+    o.frequency.value = freq; g.gain.value = 0.15; o.connect(g); g.connect(a.destination);
+    o.start(); o.stop(a.currentTime + ms / 1000);
+  } catch (e) {}
+}
+const okFx = () => { vibrate(80); beep(1200, 90); };
+const errFx = () => { vibrate([60, 80, 60]); beep(300, 220); };
+
+/* ---- hàng đợi khi mất mạng ---- */
+function queue() { return store.get('queue', []); }
+function setQueue(q) { store.set('queue', q); }
+// Gửi kèm "đã ghi cách đây bao lâu" để máy chủ tính đúng giờ, kể cả khi đồng hồ điện thoại sai
+const withAge = e => Object.assign({}, e, { age: Math.max(0, Date.now() - e.ts) });
+let flushing = false;
+async function flush() {
+  if (flushing || MOCK) return; flushing = true;
+  try {
+    let q = queue();
+    while (q.length) {
+      const item = q[0];
+      const r = await api('add', withAge(item));
+      if (r && r.ok === false) console.warn('Bỏ bản ghi lỗi', item, r.error);
+      q = queue().filter(x => x.id !== item.id); setQueue(q);
+    }
+  } catch (e) { /* vẫn mất mạng, thử lại sau */ }
+  flushing = false;
+}
+async function waitFlush() { for (let i = 0; flushing && i < 100; i++) await sleep(200); }
+
+/* ---- hành động ---- */
+function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+function badRange(minutes) {
+  errFx(); say('Nghe thành ' + caText(minutes) + ', có vẻ không đúng. Bạn nói lại nhé.', 'err');
+}
+
+async function doAdd(minutes, raw, head) {
+  if (!inRange(minutes)) return badRange(minutes);
+  const entry = { id: uid(), name: me, minutes, raw, ts: Date.now() };
+  const warn = (minutes >= 180 || minutes % 30) ? ' Nếu sai, bấm Hủy lần vừa ghi.' : '';
+  head = head || ('Đã ghi ' + caText(minutes));
+  try {
+    await flush();
+    const r = await api('add', withAge(entry));
+    if (!r || r.ok === false) { errFx(); say('Chưa ghi được: ' + ((r && r.error) || 'lỗi không rõ'), 'err'); return; }
+    lastId = entry.id;
+    okFx(); say(head + '. Hôm nay ' + caText(r.today) + '.' + warn, 'ok');
+  } catch (e) {
+    const q = queue(); q.push(entry); setQueue(q); lastId = entry.id;
+    errFx(); say('Mất mạng. Đã lưu tạm ' + caText(minutes) + ', sẽ tự gửi khi có mạng.' + warn, 'err');
+  }
+}
+
+async function doUndo() {
+  await waitFlush();
+  // Nếu ca vừa ghi còn nằm trong hàng đợi thì bỏ luôn ở máy
+  const q = queue(), k = q.findIndex(x => x.id === lastId);
+  if (lastId && k >= 0) { const m = q[k].minutes; q.splice(k, 1); setQueue(q); lastId = null; okFx(); say('Đã hủy ' + caText(m) + ' vừa ghi.', 'ok'); return; }
+  try {
+    const r = await api('undo', { name: me, id: lastId || '' });
+    if (!r || r.ok === false) { errFx(); say((r && r.error) || 'Không hủy được.', 'err'); return; }
+    lastId = null; okFx(); say('Đã hủy ' + caText(r.minutes) + '. Hôm nay còn ' + caText(r.today) + '.', 'ok');
+  } catch (e) { errFx(); say('Mất mạng, chưa hủy được. Thử lại sau.', 'err'); }
+}
+
+// "Sửa thành tiếng rưỡi": hủy ca vừa ghi rồi ghi lại số mới, một câu nói là xong
+async function doFix(minutes, raw) {
+  if (!inRange(minutes)) return badRange(minutes);
+  await waitFlush();
+  const q = queue(), k = q.findIndex(x => x.id === lastId);
+  if (lastId && k >= 0) {
+    const old = q[k].minutes; q[k].minutes = minutes; q[k].raw = raw; setQueue(q);
+    okFx(); say('Đã sửa ' + caText(old) + ' thành ' + caText(minutes) + '. Sẽ tự gửi khi có mạng.', 'ok'); return;
+  }
+  let r;
+  try { r = await api('undo', { name: me, id: lastId || '' }); }
+  catch (e) { errFx(); say('Mất mạng, chưa sửa được. Thử lại sau.', 'err'); return; }
+  if (!r || r.ok === false) { errFx(); say('Không tìm thấy ca nào hôm nay để sửa. Muốn ghi mới thì nói thời gian, ví dụ: tiếng rưỡi.', 'err'); return; }
+  lastId = null;
+  await doAdd(minutes, raw, 'Đã sửa ' + caText(r.minutes) + ' thành ' + caText(minutes));
+}
+
+async function doStats() {
+  try {
+    await flush();
+    const r = await api('stats', { name: me });
+    if (!r || r.ok === false) { errFx(); say((r && r.error) || 'Không xem được.', 'err'); return; }
+    const list = r.todayList || [];
+    const detail = list.length ? ', ' + list.length + ' lần' + (list.length > 1 && list.length <= 8 ? ': ' + list.map(caText).join(', ') : '') : '';
+    const pending = queue().length ? ' Còn ' + queue().length + ' lần ghi đang chờ gửi.' : '';
+    okFx(); say(me + ': hôm nay ' + caText(r.today) + detail + '. Tháng này ' + caText(r.month) + '.' + pending, 'ok');
+  } catch (e) { errFx(); say('Mất mạng, chưa xem được.', 'err'); }
+}
+
+function handleUtterance(alts) {
+  alts = alts.map(a => String(a || '').trim()).filter(Boolean);
+  if (!alts.length) { errFx(); say('Không nghe thấy gì. Bấm nút và nói lại.', 'err'); return; }
+  // Máy nghe trả về vài phương án: ưu tiên phương án hợp lệ (đúng khoảng 10–480 phút)
+  const parsed = alts.map(a => ({ a, c: parseCommand(a) }));
+  const good = p => p.c.type === 'undo' || p.c.type === 'stats' || ((p.c.type === 'add' || p.c.type === 'fix') && inRange(p.c.minutes));
+  const pick = parsed.find(good) || parsed.find(p => p.c.type !== 'unknown');
+  if (!pick) { errFx(); say('Nghe được: “' + alts[0] + '”. Chưa rõ thời gian. Nói lại, ví dụ: một tiếng, tiếng rưỡi, 90 phút.', 'err'); return; }
+  const { c, a } = pick;
+  if (c.type === 'add') doAdd(c.minutes, a);
+  else if (c.type === 'fix') doFix(c.minutes, a);
+  else if (c.type === 'undo') doUndo();
+  else if (c.type === 'stats') doStats();
+}
+
+/* ---- nhận giọng nói ---- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, listening = false, srBroken = !SR;
+
+function setListening(on) {
+  listening = on;
+  $('talk').classList.toggle('listening', on);
+  $('talkLabel').textContent = on ? 'Đang nghe… nói đi' : 'Nhấn để nói ca';
+}
+function showType(show, focus) {
+  $('typeForm').hidden = !show;
+  $('toggleType').textContent = show ? 'Ẩn bàn phím' : 'Dùng bàn phím';
+  if (show && focus) setTimeout(() => $('typed').focus(), 50);
+}
+function startListen() {
+  if (srBroken) {
+    showType(true, true);
+    say('Máy này chưa nghe trực tiếp được. Hãy dùng micro của bàn phím để đọc vào ô nhập, rồi bấm Ghi.');
+    return;
+  }
+  if (listening && rec) { rec.stop(); return; }
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  rec = new SR();
+  rec.lang = 'vi-VN'; rec.interimResults = false; rec.continuous = false; rec.maxAlternatives = 5;
+  let handled = false;
+  rec.onresult = e => { handled = true; handleUtterance(Array.from(e.results[0]).map(a => a.transcript)); };
+  rec.onerror = e => {
+    if (e.error === 'aborted') return;
+    handled = true; errFx();
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture') {
+      srBroken = true; showType(true, true);
+      say('Trang này chưa dùng được micro. Đã chuyển sang ô nhập: dùng micro của bàn phím để đọc, rồi bấm Ghi.', 'err');
+    } else if (e.error === 'no-speech') say('Không nghe thấy gì. Bấm nút và nói lại.', 'err');
+    else if (e.error === 'network') say('Lỗi mạng khi nhận giọng nói. Thử lại.', 'err');
+    else say('Lỗi nhận giọng nói: ' + e.error + '. Thử lại.', 'err');
+  };
+  rec.onend = () => { setListening(false); if (!handled) { errFx(); say('Không nghe thấy gì. Bấm nút và nói lại.', 'err'); } };
+  beep(880, 120); vibrate(40);
+  setTimeout(() => {
+    try { rec.start(); setListening(true); }
+    catch (err) { srBroken = true; startListen(); }
+  }, 250);
+}
+
+/* ---- chọn người ---- */
+function setMe(name) {
+  me = name; store.set('me', name);
+  $('loading').hidden = true; $('pick').hidden = true; $('main').hidden = false;
+  $('who').textContent = 'Đang ghi cho: ' + name;
+  say('Xin chào ' + name + '. Nhấn nút lớn rồi nói thời gian ca.');
+  setTimeout(() => $('talk').focus(), 100);
+}
+async function showPick(msg) {
+  $('loading').hidden = true; $('main').hidden = true; $('pick').hidden = false;
+  const box = $('names'); box.textContent = 'Đang tải danh sách…';
+  try {
+    const r = await api('staff');
+    box.textContent = '';
+    if (!r.staff || !r.staff.length) { box.textContent = 'Chưa có tên nhân viên. Quản lý cần thêm tên vào trang NhanVien.'; return; }
+    r.staff.forEach(n => {
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = n;
+      b.onclick = () => setMe(n); box.appendChild(b);
+    });
+    $('pickMsg').textContent = msg || ''; $('pickMsg').hidden = !msg;   // ô status nằm ở màn hình chính đang ẩn
+    say((msg || '') + 'Chọn tên của bạn. Có ' + r.staff.length + ' tên.', msg ? 'err' : '');
+    box.firstChild.focus();
+  } catch (e) { box.textContent = 'Không tải được danh sách. Kiểm tra mạng rồi mở lại trang.'; }
+}
+
+/* ---- khởi động ---- */
+document.addEventListener('click', unlockAudio, true);
+$('talk').onclick = startListen;
+$('undo').onclick = doUndo;
+$('stats').onclick = doStats;
+$('changeName').onclick = () => { store.set('me', ''); showPick(); };
+$('toggleType').onclick = () => showType($('typeForm').hidden, true);
+$('toggleTts').onclick = () => { ttsOn = !ttsOn; store.set('ttsOn', ttsOn); updateTtsBtn(); say(ttsOn ? 'Đã bật giọng đọc của trang.' : 'Đã tắt giọng đọc của trang.'); };
+$('typeForm').onsubmit = e => {
+  e.preventDefault();
+  const v = $('typed').value.trim(); if (!v) return;
+  $('typed').value = ''; handleUtterance([v]);
+};
+if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+updateTtsBtn();
+if (srBroken) showType(true, false);
+if (MOCK) { $('banner').hidden = false; $('banner').textContent = 'Chế độ chạy thử: dữ liệu chỉ lưu trên máy này.'; }
+window.addEventListener('online', flush);
+setInterval(flush, 30000);
+
+(async function init() {
+  let nv = document.body.dataset.nv || '';
+  if (nv.indexOf('<' + '?') === 0) nv = '';
+  if (!nv) { try { nv = new URLSearchParams(location.search).get('nv') || ''; } catch (e) {} }
+  const saved = store.get('me', '');
+  if (!nv && !saved) { showPick(); flush(); return; }
+  // Kiểm tra tên với danh sách (link riêng có thể viết không dấu: ?nv=huong)
+  let staff = null;
+  try { const r = await withTimeout(api('staff'), 10000); if (r && r.ok !== false) staff = r.staff || []; } catch (e) {}
+  if (staff === null) setMe(nv || saved);                      // mất mạng: vẫn mở, máy chủ kiểm tra tên khi ghi
+  else {
+    const name = nv ? matchName(nv, staff) : matchName(saved, staff);   // link riêng sai tên thì không tự lấy tên cũ
+    if (name) setMe(name);
+    else { store.set('me', ''); showPick(staff.length ? 'Không tìm thấy tên ' + (nv || saved) + ' trong danh sách. ' : ''); }
+  }
+  flush();
+})();
+</script>
+</body>
+</html>
